@@ -23,7 +23,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from config import DatabaseConfig
 from processors import VentasProcessor, StockProcessor
-from db import DatabaseConnection, VentasQuery, StockQuery
+from db import DatabaseConnection, VentasQuery, StockQuery, PrimeraEntradaQuery
 from traslados.orchestrator import TrasladosOrchestrator
 
 # Configurar logging
@@ -109,7 +109,17 @@ async def run_traslados_pipeline(params: TrasladosRequest) -> dict:
             query_stock = StockQuery.get_stock_actual()
             df_stock_raw = db_conn.execute_query(query_stock)
             
-            update_progress(40, f"Stock extraído: {len(df_stock_raw):,} registros")
+            update_progress(35, f"Stock extraído: {len(df_stock_raw):,} registros")
+            update_progress(38, "Extrayendo fechas de primera entrada...")
+            try:
+                query_pe = PrimeraEntradaQuery.get_fecha_primera_entrada()
+                df_primera_entrada = db_conn.execute_query(query_pe)
+                update_progress(40, f"Primera entrada: {len(df_primera_entrada):,} registros")
+            except Exception as e:
+                logger.warning(f"Error al extraer primera entrada: {e}")
+                logger.warning("Continuando sin fechas de primera entrada (método legacy)")
+                df_primera_entrada = None
+                update_progress(40, "Continuando sin fechas de primera entrada")
         
         # ETAPA 3: Procesamiento de datos (40-60%)
         update_progress(45, "Procesando ventas...")
@@ -132,8 +142,8 @@ async def run_traslados_pipeline(params: TrasladosRequest) -> dict:
         update_progress(65, "Inicializando motor de traslados...")
         
         orchestrator = TrasladosOrchestrator(
-            df_ventas=df_ventas,
-            df_stock=df_stock,
+            #df_ventas=df_ventas,
+            #df_stock=df_stock,
             bodega_principal='BODEGA PRINCIPAL',
             tiendas_path=Path('data/TIENDAS.csv'),
             tiempos_path=Path('data/TIEMPO.csv'),
@@ -146,9 +156,12 @@ async def run_traslados_pipeline(params: TrasladosRequest) -> dict:
         update_progress(80, "Ejecutando Fase 2: Completar curvas...")
         update_progress(85, "Ejecutando Fase 3: Drenar bodega...")
         
-        df_traslados, df_stock_final = orchestrator.run_all(
-            enable_curvas=True,
-            enable_drenaje=True,
+        df_traslados, df_stock_final = orchestrator.run(
+            df_ventas=df_ventas,               # ✅ Ahora van aquí
+            df_stock=df_stock,                 # ✅ Ahora van aquí
+            df_primera_entrada=df_primera_entrada,  # ✅ NUEVO
+            dias_min=params.dias_min,
+            dias_max=params.dias_max,
             safety_ratio=params.safety_ratio
         )
         
